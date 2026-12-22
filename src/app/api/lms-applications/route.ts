@@ -24,6 +24,25 @@ export async function POST(req: Request) {
     const body = await req.json();
     const reference = body?.reference ?? body?.payment_reference;
 
+    const extraFields: Record<string, unknown> = {
+      ...(typeof body.extra_data === "object" && body.extra_data !== null ? body.extra_data : {}),
+      reference,
+    };
+    for (const key of [
+      "childAge",
+      "childSchool",
+      "childClass",
+      "medicalNeeds",
+      "medicalNeedsDesc",
+      "roboticsBatch",
+      "techExperience",
+      "techExperienceDesc",
+      "emergencyContactName",
+      "emergencyContactPhone",
+    ]) {
+      if (body[key]) extraFields[key] = body[key];
+    }
+
     const upstream = await fetch(`${base}/api/v1/applications`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -32,7 +51,7 @@ export async function POST(req: Request) {
         payment_reference: reference,
         full_name: body.name ?? body.full_name ?? null,
         email: body.email ?? null,
-        phone: body.phone ?? null,
+        phone: body.phone || body.guardianPhone || body.guardian_phone || null,
         date_of_birth: body.dob ?? body.date_of_birth ?? null,
         gender: body.gender ?? null,
         nationality: body.nationality ?? null,
@@ -53,7 +72,7 @@ export async function POST(req: Request) {
         learning_objectives: body.learningObjectives ?? body.learning_objectives ?? null,
         form_category: body.category ?? body.form_category ?? null,
         submission_channel: "WEB",
-        extra_data: body.extra_data ?? { reference },
+        extra_data: extraFields,
       }),
     });
 
@@ -68,6 +87,24 @@ export async function POST(req: Request) {
         mirrored: true,
         application_number: application?.application_number ?? null,
       });
+    }
+
+    // If Paystack's webhook already transitioned the payment-intent draft to
+    // SUBMITTED, /applications returns 409; confirm idempotently so the
+    // applicant still sees their application number and success screen.
+    if (upstream.status === 409 && reference) {
+      const confirmRes = await fetch(`${base}/api/v1/applications/confirm`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ payment_reference: reference }),
+      });
+      if (confirmRes.ok) {
+        const confirmed = await confirmRes.json().catch(() => ({} as Record<string, unknown>));
+        return NextResponse.json({
+          mirrored: true,
+          application_number: confirmed?.application_number ?? null,
+        });
+      }
     }
     const text = await upstream.text();
     console.warn("LMS mirror rejected:", upstream.status, text.slice(0, 300));

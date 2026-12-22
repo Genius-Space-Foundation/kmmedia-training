@@ -80,7 +80,10 @@ export function ApplicationFlow({ selectedProgramme, isOpen, onClose }: Applicat
   const isRobotics = activeProgramme?.id === "robotics-for-kids";
   const isTech = (activeProgramme?.category === "Tech Programmes" || activeProgramme?.category === "Tech") && !isRobotics;
 
-  const paymentAmount = (isTech || isRobotics) ? 50 : 100;
+  const parsedFee = activeProgramme?.applicationFee
+    ? parseFloat(activeProgramme.applicationFee.replace(/[^0-9.]/g, ""))
+    : NaN;
+  const paymentAmount = Number.isFinite(parsedFee) && parsedFee > 0 ? parsedFee : (isTech || isRobotics) ? 50 : 100;
 
   // Payment is owned by the LMS backend: it resolves the amount from the
   // programme record and initializes Paystack with its secret key, returning a
@@ -89,6 +92,7 @@ export function ApplicationFlow({ selectedProgramme, isOpen, onClose }: Applicat
   const startBackendPayment = async () => {
     setIsSubmitting(true);
     setSubmitError(null);
+    const applicantPhone = formData.phone || formData.guardianPhone;
     try {
       const res = await fetch("/api/lms-payment-intent", {
         method: "POST",
@@ -97,7 +101,7 @@ export function ApplicationFlow({ selectedProgramme, isOpen, onClose }: Applicat
           program_slug: activeProgramme?.id,
           full_name: formData.name,
           email: formData.email,
-          phone: formData.phone,
+          phone: applicantPhone,
           callback_url: `${window.location.origin}/apply/callback`,
           dob: formData.dob || null,
           gender: formData.gender || null,
@@ -139,7 +143,7 @@ export function ApplicationFlow({ selectedProgramme, isOpen, onClose }: Applicat
         return;
       }
       savePendingApplication({
-        form: formData,
+        form: { ...formData, phone: applicantPhone },
         program_slug: activeProgramme?.id,
         course: activeProgramme?.title,
         reference: data.reference,
@@ -1057,7 +1061,7 @@ export function ApplicationFlow({ selectedProgramme, isOpen, onClose }: Applicat
                 </div>
             )}
 
-            {step === "form" && isMedia && renderMediaForm()}
+            {step === "form" && !isTech && !isRobotics && renderMediaForm()}
             {step === "form" && isTech && renderTechForm()}
             {step === "form" && isRobotics && renderRoboticsForm()}
             {step === "payment" && renderPayment()}
